@@ -157,13 +157,15 @@ export class RenderHost {
     const storage = await (this.storage ??= this.opts.openStorage());
     if (this.saver) { // the page being left is written out before the next one replaces it
       await this.saver.flush();
-      this.saver.dispose();
-      this.saver = null;
+      // its unsaved changes exist only here: stay on it (the saver keeps retrying) rather than drop them
+      if (this.saver.status === 'error') throw new Error(`this page could not be saved (${this.saver.lastError?.message ?? 'storage error'})`);
     }
-    core.resetPage();
     const header = { width: m.width, height: m.height, background: m.background };
     const persistence = new PagePersistence(storage, m.pageId, header);
-    const loaded = await persistence.load();
+    const loaded = await persistence.load(); // before anything is replaced: a failed load leaves the open page as it was
+    this.saver?.dispose();
+    this.saver = null;
+    core.resetPage();
     if (loaded) core.history.silently(() => applySegments(core.store, loaded.segments)); // loading is not an undoable edit
     core.history.reset();
     this.saver = new PageSaver(core.store, persistence, (state, err) => this.post({ type: 'pageState', state, message: err?.message }));

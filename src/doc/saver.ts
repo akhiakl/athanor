@@ -71,7 +71,9 @@ export class PageSaver {
     this.backlog = [];
     try {
       await this.persistence.append(concat(batch));
-      if (this.persistence.needsCompaction && !this.recorder.dirty) await this.persistence.compact(this.store);
+      // a snapshot must equal the log: anything still queued (here or in the recorder) is already in the store, and would be
+      // replayed a second time on top of it
+      if (this.persistence.needsCompaction && !this.recorder.dirty && this.backlog.length === 0) await this.persistence.compact(this.store);
       this.set(this.pending ? 'saving' : 'saved');
       if (this.recorder.dirty) this.arm(); // more arrived while this write was in flight
     } catch (err) {

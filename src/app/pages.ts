@@ -44,7 +44,7 @@ export function createPages(docs: Docs, client: RenderClient, engine: Engine, si
   function show(pageId: string): Promise<void> {
     target = pageId;
     // opens run one after another so rapid PageDown presses cannot interleave
-    opening = opening.then(async () => {
+    const run = opening.catch(() => {}).then(async () => { // an earlier failure must not stop later opens
       const page = pages.value.find((p) => p.id === pageId) ?? (await docs.getPage(pageId));
       if (!page) return;
       engine.commit(); // a stroke still in the arena belongs to the page being left
@@ -52,7 +52,12 @@ export function createPages(docs: Docs, client: RenderClient, engine: Engine, si
       current.value = page.id;
       if (file.value) await docs.setLastPage(file.value.id, page.id);
     });
-    return opening;
+    opening = run;
+    run.catch((err: unknown) => {
+      if (target === pageId) target = current.value;
+      announce(`Could not open the page: ${err instanceof Error ? err.message : 'storage error'}`);
+    });
+    return run;
   }
 
   async function reload(): Promise<void> {
@@ -104,10 +109,17 @@ export function createPages(docs: Docs, client: RenderClient, engine: Engine, si
       announce('A file needs at least one page');
       return;
     }
-    const wasCurrent = id === current.value;
-    const next = await docs.deletePage(id);
+    if (id === current.value) {
+      // leave the page first: the render side writes it out and lets go, or its pending save would re-create blobs after the delete
+      const i = index();
+      try {
+        await show((pages.value[i + 1] ?? pages.value[i - 1]).id);
+      } catch {
+        return; // already announced; the page stays
+      }
+    }
+    await docs.deletePage(id);
     await reload();
-    if (wasCurrent) await show(next);
     announce('Page deleted');
   }
 
@@ -128,7 +140,11 @@ export function createPages(docs: Docs, client: RenderClient, engine: Engine, si
     const from = pages.value.findIndex((p) => p.id === (target || current.value));
     const i = from + delta;
     if (i < 0 || i >= pages.value.length) return;
-    await show(pages.value[i].id);
+    try {
+      await show(pages.value[i].id);
+    } catch {
+      return; // already announced
+    }
     announce(`Page ${i + 1} of ${pages.value.length}`);
   }
 

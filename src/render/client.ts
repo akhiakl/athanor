@@ -186,8 +186,10 @@ export class RenderClient implements CommitSink {
   /** The render side was replaced: what was in flight there will never be answered. */
   backendLost(): void {
     this.dropPending();
-    for (const p of this.exports.values()) p.reject(new Error('The renderer restarted. Try again.'));
-    this.exports.clear();
+    for (const waiting of [this.exports, this.flushes, this.opens]) {
+      for (const p of waiting.values()) p.reject(new Error('The renderer restarted. Try again.'));
+      waiting.clear();
+    }
   }
 
   dropPending(): void {

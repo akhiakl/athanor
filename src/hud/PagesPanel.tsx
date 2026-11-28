@@ -40,7 +40,7 @@ export function PagesPanel({ pages, hud }: { pages: Pages; hud: Hud }) {
               />
             ) : (
               <button
-                type="button" class="page" onClick={() => void pages.show(p.id)} onDblClick={() => setEditing(p.id)}
+                type="button" class="page" onClick={() => void pages.show(p.id).catch(() => {})} onDblClick={() => setEditing(p.id)}
                 onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); setEditing(p.id); } }}
                 aria-label={`${p.name}, page ${i + 1} of ${list.length}${p.id === current ? ', current' : ''}`}
               >

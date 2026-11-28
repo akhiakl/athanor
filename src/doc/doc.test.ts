@@ -178,6 +178,25 @@ describe('PageSaver', () => {
   });
 });
 
+describe('PageSaver compaction', () => {
+  it('does not compact while a later flush is queued, which would replay its shapes twice', async () => {
+    const mem = new MemoryStorage();
+    const live = store();
+    const p = new PagePersistence(mem, 'pg', header);
+    Object.defineProperty(p, 'needsCompaction', { get: () => true });
+    const saver = new PageSaver(live, p, () => {}, 0, false);
+    live.add(squareShape(0, 0));
+    const first = saver.flush();
+    await Promise.resolve(); // the first append is now in flight
+    live.add(squareShape(30, 0));
+    const second = saver.flush(); // its bytes wait in the backlog while the recorder is clean
+    await Promise.all([first, second]);
+    const copy = store();
+    await PagePersistence.restore(mem, 'pg', copy, header);
+    expect(copy.entries).toHaveLength(2);
+  });
+});
+
 describe('ids', () => {
   it('are 26 chars, time sortable, and random in the tail', () => {
     const fixed = (n: number) => new Uint8Array(n).fill(7);

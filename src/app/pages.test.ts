@@ -125,6 +125,34 @@ describe('pages controller', () => {
     client.onSave?.('saved');
     expect(pages.save.value).toBe('saved');
   });
+  it('one failed open does not break later page changes', async () => {
+    const { pages, client, said } = setup();
+    await pages.boot();
+    await pages.add();
+    const open = client.openPage;
+    client.openPage = async () => { throw new Error('quota'); };
+    await pages.step(-1);
+    expect(pages.index()).toBe(1); // still on page 2
+    expect(said.at(-1)).toContain('Could not open the page');
+    client.openPage = open;
+    await pages.step(-1);
+    expect(pages.index()).toBe(0);
+  });
+  it('leaves the open page before deleting it, and keeps it if leaving fails', async () => {
+    const { pages, client, docs } = setup();
+    await pages.boot();
+    await pages.add();
+    const doomed = pages.current.value;
+    const open = client.openPage;
+    client.openPage = async () => { throw new Error('quota'); };
+    await pages.remove();
+    expect(await docs.getPage(doomed)).toBeDefined();
+    let existedWhenLeaving: unknown;
+    client.openPage = async (p) => { existedWhenLeaving = await docs.getPage(doomed); return open(p); };
+    await pages.remove();
+    expect(existedWhenLeaving).toBeDefined();
+    expect(await docs.getPage(doomed)).toBeUndefined();
+  });
   it('reopen loads the current page again (after the worker was replaced)', async () => {
     const { pages, opened } = setup();
     await pages.boot();

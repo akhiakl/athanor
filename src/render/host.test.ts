@@ -369,6 +369,38 @@ describe('pages and autosave over the protocol', () => {
     await client.openPage(pageA);
     await expect(client.flushPage()).resolves.toBeUndefined(); // nothing changed
   });
+  it('stays on a page whose changes could not be saved, and keeps them', async () => {
+    const mem = new MemoryStorage();
+    const { client, host } = rig({ worker: true, storage: mem });
+    await client.openPage(pageA);
+    const e = new Engine(1, client);
+    e.select(shapes());
+    mem.failWrites = true;
+    draw(e);
+    await expect(client.openPage(pageB)).rejects.toThrow('could not be saved');
+    expect(host.store!.aliveCount).toBe(1);
+    mem.failWrites = false;
+    await client.openPage(pageB); // the retry writes page A, then leaves it
+    await client.openPage(pageA);
+    expect(host.store!.aliveCount).toBe(1);
+  });
+  it('a failed load leaves the open page in place and still saving', async () => {
+    const mem = new MemoryStorage();
+    const { client, host } = rig({ worker: true, storage: mem });
+    await client.openPage(pageA);
+    const e = new Engine(1, client);
+    e.select(shapes());
+    draw(e);
+    const keys = mem.blobKeys.bind(mem);
+    mem.blobKeys = (prefix) => (prefix.startsWith('p:B:') ? Promise.reject(new Error('read failed')) : keys(prefix));
+    await expect(client.openPage(pageB)).rejects.toThrow('read failed');
+    expect(host.store!.aliveCount).toBe(1);
+    draw(e, 50);
+    await client.flushPage();
+    await client.openPage({ ...pageB, pageId: 'C' });
+    await client.openPage(pageA);
+    expect(host.store!.aliveCount).toBe(2);
+  });
   it('commits sent while a page is loading land on the new page', async () => {
     const mem = new MemoryStorage();
     const { client, host } = rig({ worker: true, storage: mem });
