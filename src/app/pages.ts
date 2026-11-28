@@ -22,6 +22,7 @@ const writeLast = (id: string): void => {
   } catch { /* the file list still finds it */ }
 };
 
+export const EDIT_MARK_MS = 5000;
 export type SaveState = 'saved' | 'saving' | 'error';
 
 export function createPages(docs: Docs, client: RenderClient, engine: Engine, size: () => { w: number; h: number }, announce: (msg: string) => void) {
@@ -34,7 +35,14 @@ export function createPages(docs: Docs, client: RenderClient, engine: Engine, si
   let opening: Promise<void> = Promise.resolve();
   let target = ''; // the page most recently asked for, so quick PageDown presses build on each other
 
+  let marked = { file: '', at: -Infinity };
   client.onSave = (state, message) => {
+    const id = file.value?.id;
+    // a saved drawing counts as an edit of the file; once every few seconds is enough for sorting and the backup reminder
+    if (state === 'saved' && id && (marked.file !== id || Date.now() - marked.at >= EDIT_MARK_MS)) {
+      marked = { file: id, at: Date.now() };
+      void docs.markEdited(id).catch(() => {});
+    }
     save.value = state;
     saveMessage.value = message ?? '';
     if (state === 'error') announce(`Could not save: ${message ?? 'storage error'}. Your drawing is kept and will be retried.`);
@@ -69,19 +77,28 @@ export function createPages(docs: Docs, client: RenderClient, engine: Engine, si
     }
   }
 
-  /** Opens the last used file (or the newest, or a new one) at the page it was left on. */
-  async function boot(): Promise<void> {
-    const files = await docs.listFiles();
-    const last = readLast();
-    let f = files.find((x) => x.id === last) ?? files[0];
-    if (!f) {
-      const { w, h } = size();
-      f = (await docs.createFile('Untitled', w, h)).file;
+  /**
+   * Opens the file a route names, at the page it asks for (or the one it was left on). Without a route (tests, embedding) it opens the
+   * last used file, the newest, or a new one. A file that is missing or in the trash throws NotFoundError so the caller can go home.
+   */
+  async function boot(want?: { fileId: string; pageId?: string }): Promise<void> {
+    let f: FileRecord | undefined;
+    if (want) {
+      f = await docs.getFile(want.fileId);
+      if (!f || f.deletedAt !== undefined) throw Object.assign(new Error('file not found'), { name: 'NotFoundError' });
+    } else {
+      const files = await docs.listFiles();
+      const last = readLast();
+      f = files.find((x) => x.id === last) ?? files[0];
+      if (!f) {
+        const { w, h } = size();
+        f = (await docs.createFile('Untitled', w, h)).file;
+      }
     }
     file.value = f;
     writeLast(f.id);
     pages.value = await docs.pages(f.id);
-    await show(pages.value.find((p) => p.id === f.lastPageId)?.id ?? pages.value[0].id);
+    await show(pages.value.find((p) => p.id === (want?.pageId ?? f.lastPageId))?.id ?? pages.value.find((p) => p.id === f.lastPageId)?.id ?? pages.value[0].id);
     ready.value = true;
   }
 

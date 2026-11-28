@@ -153,6 +153,32 @@ describe('pages controller', () => {
     expect(existedWhenLeaving).toBeDefined();
     expect(await docs.getPage(doomed)).toBeUndefined();
   });
+  it('boots the file and page a route names, and throws NotFoundError for a missing or trashed file', async () => {
+    const s = setup();
+    const a = await s.docs.createFile('A', 800, 600);
+    const p2 = await s.docs.addPage(a.file.id);
+    await s.pages.boot({ fileId: a.file.id, pageId: a.page.id });
+    expect(s.pages.current.value).toBe(a.page.id); // the page asked for, not the last used
+    await s.pages.show(p2.id);
+    await s.pages.boot({ fileId: a.file.id });
+    expect(s.pages.current.value).toBe(p2.id); // no page given: where it was left
+    await s.pages.boot({ fileId: a.file.id, pageId: 'nope' });
+    expect(s.pages.current.value).toBe(p2.id); // an unknown page falls back
+    await expect(s.pages.boot({ fileId: 'missing' })).rejects.toMatchObject({ name: 'NotFoundError' });
+    await s.docs.trashFile(a.file.id);
+    await expect(s.pages.boot({ fileId: a.file.id })).rejects.toMatchObject({ name: 'NotFoundError' });
+  });
+  it('a saved drawing moves the file\'s "last edited" time, at most once every few seconds', async () => {
+    const { pages, client, docs } = setup();
+    await pages.boot();
+    let marks = 0;
+    docs.markEdited = async () => { marks++; };
+    client.onSave?.('saving');
+    expect(marks).toBe(0);
+    client.onSave?.('saved');
+    client.onSave?.('saved');
+    expect(marks).toBe(1);
+  });
   it('reopen loads the current page again (after the worker was replaced)', async () => {
     const { pages, opened } = setup();
     await pages.boot();
