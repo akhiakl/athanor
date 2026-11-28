@@ -168,6 +168,17 @@ describe('pages controller', () => {
     await s.docs.trashFile(a.file.id);
     await expect(s.pages.boot({ fileId: a.file.id })).rejects.toMatchObject({ name: 'NotFoundError' });
   });
+  it('a saved drawing moves the file\'s "last edited" time, at most once every few seconds', async () => {
+    const { pages, client, docs } = setup();
+    await pages.boot();
+    let marks = 0;
+    docs.markEdited = async () => { marks++; };
+    client.onSave?.('saving');
+    expect(marks).toBe(0);
+    client.onSave?.('saved');
+    client.onSave?.('saved');
+    expect(marks).toBe(1);
+  });
   it('reopen loads the current page again (after the worker was replaced)', async () => {
     const { pages, opened } = setup();
     await pages.boot();

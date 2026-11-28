@@ -22,6 +22,7 @@ const writeLast = (id: string): void => {
   } catch { /* the file list still finds it */ }
 };
 
+export const EDIT_MARK_MS = 5000;
 export type SaveState = 'saved' | 'saving' | 'error';
 
 export function createPages(docs: Docs, client: RenderClient, engine: Engine, size: () => { w: number; h: number }, announce: (msg: string) => void) {
@@ -34,7 +35,14 @@ export function createPages(docs: Docs, client: RenderClient, engine: Engine, si
   let opening: Promise<void> = Promise.resolve();
   let target = ''; // the page most recently asked for, so quick PageDown presses build on each other
 
+  let marked = { file: '', at: -Infinity };
   client.onSave = (state, message) => {
+    const id = file.value?.id;
+    // a saved drawing counts as an edit of the file; once every few seconds is enough for sorting and the backup reminder
+    if (state === 'saved' && id && (marked.file !== id || Date.now() - marked.at >= EDIT_MARK_MS)) {
+      marked = { file: id, at: Date.now() };
+      void docs.markEdited(id).catch(() => {});
+    }
     save.value = state;
     saveMessage.value = message ?? '';
     if (state === 'error') announce(`Could not save: ${message ?? 'storage error'}. Your drawing is kept and will be retried.`);

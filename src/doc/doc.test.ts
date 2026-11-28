@@ -370,6 +370,14 @@ describe('Docs: files, trash, thumbnails, presets', () => {
     expect(after.thumb?.type).toBe('image/webp');
     await d.setThumb('missing', new Blob()); // unknown file: ignored
   });
+  it('markEdited moves "last edited" forward', async () => {
+    const d = mk();
+    const { file } = await d.createFile('A', 100, 100);
+    t += 5000;
+    await d.markEdited(file.id);
+    expect((await d.getFile(file.id))!.updatedAt).toBeGreaterThan(file.updatedAt);
+    await d.markEdited('missing');
+  });
   it('a preset is pending until it is marked applied, once', async () => {
     const d = mk();
     const { file } = await d.createFile('M', 100, 100, { affects: ['affect.mirror'] });

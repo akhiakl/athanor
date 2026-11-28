@@ -42,6 +42,7 @@ export function Home({ docs }: { docs: Docs }) {
   const [storage, setStorage] = useState<Storage | null>(null);
   const [backup, setBackup] = useState(readBackup);
   const pick = useRef<HTMLInputElement>(null);
+  const cancelled = useRef(false); // Escape: some browsers still fire blur on the input as it unmounts
   const now = Date.now();
 
   const reload = async (): Promise<void> => {
@@ -67,6 +68,8 @@ export function Home({ docs }: { docs: Docs }) {
 
   /** A plain message: any earlier "Undo" no longer applies. */
   const say = (msg: string): void => { setUndo(null); setNote(msg); };
+
+  const startRename = (id: string): void => { cancelled.current = false; setEditing(id); };
 
   const guard = async (what: () => Promise<void>): Promise<void> => {
     try {
@@ -122,7 +125,7 @@ export function Home({ docs }: { docs: Docs }) {
         <div class="actions">
           <button type="button" class="primary" onClick={() => location.assign(href.newFile('blank'))}>New file</button>
           <button type="button" onClick={() => pick.current?.click()}>Import</button>
-          <input ref={pick} type="file" hidden accept=".athanor,.zip" aria-label="Import an .athanor file"
+          <input ref={pick} type="file" hidden accept=".athanor" aria-label="Import an .athanor file"
             onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) void importFile(f); }} />
         </div>
       </header>
@@ -169,10 +172,10 @@ export function Home({ docs }: { docs: Docs }) {
                 <div class="meta">
                   {editing === f.id ? (
                     <input class="rename" aria-label="File name" defaultValue={f.name} maxLength={120} ref={(el) => el?.select()}
-                      onBlur={(e) => void rename(f, e.currentTarget.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') void rename(f, e.currentTarget.value); else if (e.key === 'Escape') { e.stopPropagation(); setEditing(null); } }} />
+                      onBlur={(e) => { if (!cancelled.current) void rename(f, e.currentTarget.value); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') void rename(f, e.currentTarget.value); else if (e.key === 'Escape') { e.stopPropagation(); cancelled.current = true; setEditing(null); } }} />
                   ) : (
-                    <a class="name" href={href.editor(f.id)} onDblClick={(e) => { e.preventDefault(); setEditing(f.id); }}>{f.name}</a>
+                    <a class="name" href={href.editor(f.id)} onDblClick={(e) => { e.preventDefault(); startRename(f.id); }}>{f.name}</a>
                   )}
                   <span class="sub">{f.pageOrder.length} page{f.pageOrder.length === 1 ? '' : 's'} · {relativeTime(f.updatedAt, now)}</span>
                 </div>
@@ -181,7 +184,7 @@ export function Home({ docs }: { docs: Docs }) {
                   {menu === f.id && (
                     <div class="menu" role="menu">
                       <a role="menuitem" href={href.editor(f.id)}>Open</a>
-                      <button type="button" role="menuitem" onClick={() => { setMenu(null); setEditing(f.id); }}>Rename</button>
+                      <button type="button" role="menuitem" onClick={() => { setMenu(null); startRename(f.id); }}>Rename</button>
                       <button type="button" role="menuitem" onClick={() => { setMenu(null); void guard(async () => { await docs.duplicateFile(f.id); await reload(); }); }}>Duplicate</button>
                       <button type="button" role="menuitem" onClick={() => { setMenu(null); void guard(async () => download(new Blob([await exportAthanor(docs, f.id) as BlobPart], { type: 'application/zip' }), `${safeFileName(f.name)}.athanor`)); }}>Export .athanor</button>
                       <button type="button" role="menuitem" class="danger" onClick={() => { setMenu(null); void toTrash(f); }}>Move to trash</button>

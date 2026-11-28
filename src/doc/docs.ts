@@ -247,6 +247,12 @@ export class Docs {
     if (f.presetPending) await this.storage.putRecord('files', { ...f, presetPending: false });
   }
 
+  /** Records that the file's drawing changed: "Last edited" and the backup reminder come from this. */
+  async markEdited(fileId: string): Promise<void> {
+    const f = await this.getFile(fileId);
+    if (f) await this.touch(f);
+  }
+
   /** Saves the file browser thumbnail without counting as an edit (the "last edited" order must not move). */
   async setThumb(fileId: string, thumb: Blob): Promise<void> {
     const f = await this.getFile(fileId);
