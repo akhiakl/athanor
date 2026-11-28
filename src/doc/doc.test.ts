@@ -270,3 +270,37 @@ describe('Docs', () => {
     expect((await d.getFile(file.id))!.lastPageId).toBe(p2.id);
   });
 });
+
+describe('copies and imports under failure', () => {
+  let n = 0;
+  const mk = (mem = new MemoryStorage()) => ({ mem, d: new Docs(mem, () => 1000, () => `c${++n}`) });
+
+  it('reads again when compaction replaces the blobs mid-copy, so nothing is silently lost', async () => {
+    const { mem, d } = mk();
+    const { page } = await d.createFile('F', 800, 600);
+    const live = store();
+    const p = new PagePersistence(mem, page.id, header);
+    const saver = new PageSaver(live, p, () => {}, 0, false);
+    live.add(squareShape(0, 0)); await saver.flush();
+    live.add(squareShape(30, 0)); await saver.flush();
+    const get = mem.getBlob.bind(mem);
+    let compacted = false;
+    mem.getBlob = async (k) => { if (!compacted) { compacted = true; await p.compact(live); } return get(k); };
+    const copy = await d.duplicatePage(page.id);
+    const restored = store();
+    await PagePersistence.restore(mem, copy.id, restored, header);
+    expect(state(restored)).toEqual(state(live));
+  });
+  it('a failed import leaves no pages or blobs behind', async () => {
+    const { mem, d } = mk();
+    const put = mem.putBlob.bind(mem);
+    let writes = 0;
+    mem.putBlob = async (k, b) => { if (++writes === 2) throw new DOMException('full', 'QuotaExceededError'); return put(k, b); };
+    const page = { name: 'p', width: 10, height: 10, background: 0, origin: 'user' as const, snapshot: new Uint8Array(3) };
+    await expect(d.importFile('X', [page, page])).rejects.toThrow('full');
+    expect(mem.blobs.size).toBe(0);
+    expect(await mem.allRecords('pages')).toEqual([]);
+    expect(await mem.allRecords('files')).toEqual([]);
+  });
+});
+

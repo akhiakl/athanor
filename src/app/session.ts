@@ -62,7 +62,9 @@ export function createSession(docs: Docs, pages: Pages, client: RenderClient, an
       count.value++;
       pulse.value++;
       let rev = revision;
-      if (autoClear.value) {
+      // clear only what the snapshot holds: if something was drawn while it was copied (or the page was switched), leave the page
+      // alone and keep the old baseline, so the next round snapshots it
+      if (autoClear.value && (await client.flushPage()).revision === revision && pages.current.value === pageId) {
         client.clear(); // one undoable history group (8.4)
         rev = (await client.flushPage()).revision; // the cleared page is the new baseline, or the next round would snapshot a blank page
       }

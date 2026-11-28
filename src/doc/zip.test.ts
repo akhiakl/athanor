@@ -44,6 +44,13 @@ describe('store-only ZIP', () => {
     expect(() => unzip(z, { maxEntries: 0 })).toThrow(/too many/);
     expect(() => unzip(z, { maxEntryBytes: 2 })).toThrow(/size/);
   });
+  it('refuses to write past the format limits instead of wrapping, and bounds the total it reads', () => {
+    expect(() => zip(Array.from({ length: 0xffff }, () => ({ name: 'a', data: new Uint8Array(0) })))).toThrow(/too many/);
+    expect(() => zip([{ name: 'big', data: { length: 2 ** 32 } as Uint8Array }])).toThrow(/4 GB/);
+    const two = zip([{ name: 'a', data: bytes('abc') }, { name: 'b', data: bytes('def') }]);
+    expect(() => unzip(two, { maxTotalBytes: 5 })).toThrow(/too large/);
+    expect(unzip(two, { maxTotalBytes: 6 })).toHaveLength(2);
+  });
   it('an archive with no entries is valid', () => {
     expect(unzip(zip([]))).toEqual([]);
   });

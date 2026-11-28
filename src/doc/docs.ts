@@ -106,13 +106,29 @@ export class Docs {
     return page;
   }
 
+  /**
+   * Copies a page's saved content. The render side may compact while this reads (new snapshot written, old blobs deleted), so the keys
+   * are listed, read, and checked: if a blob vanished or the snapshots changed, read again. Nothing is written until a read is whole.
+   */
   private async copyBlobs(from: string, to: string): Promise<void> {
-    for (const prefix of [`p:${from}:snap:`, `p:${from}:log:`]) {
-      for (const k of await this.storage.blobKeys(prefix)) {
-        const b = await this.storage.getBlob(k);
-        if (b) await this.storage.putBlob(k.replace(`p:${from}:`, `p:${to}:`), b);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const snaps = await this.storage.blobKeys(`p:${from}:snap:`);
+      const keys = [...snaps, ...(await this.storage.blobKeys(`p:${from}:log:`))];
+      const blobs = await Promise.all(keys.map((k) => this.storage.getBlob(k)));
+      if (blobs.some((b) => b === undefined) || (await this.storage.blobKeys(`p:${from}:snap:`)).join() !== snaps.join()) continue;
+      try {
+        for (let i = 0; i < keys.length; i++) await this.storage.putBlob(keys[i].replace(`p:${from}:`, `p:${to}:`), blobs[i]!);
+      } catch (err) {
+        await this.destroyContent(to);
+        throw err;
       }
+      return;
     }
+    throw new Error('The page kept changing while it was copied. Try again.');
+  }
+
+  private destroyContent(pageId: string): Promise<void> {
+    return new PagePersistence(this.storage, pageId, { width: 1, height: 1, background: 0 }).destroy();
   }
 
   /** Copies a page and its saved content right after it, and shows it next. */
@@ -150,15 +166,24 @@ export class Docs {
     const t = this.now();
     const fileId = this.id();
     const records: PageRecord[] = [];
-    for (const p of pages) {
-      const rec = this.makePage(fileId, p.name, p.width, p.height, p.background, p.origin);
-      await this.storage.putBlob(snapKey(rec.id, 0), p.snapshot);
-      await this.storage.putRecord('pages', rec);
-      records.push(rec);
+    try {
+      for (const p of pages) {
+        const rec = this.makePage(fileId, p.name, p.width, p.height, p.background, p.origin);
+        records.push(rec); // listed before writing, so a half-written page is cleaned up too
+        await this.storage.putBlob(snapKey(rec.id, 0), p.snapshot);
+        await this.storage.putRecord('pages', rec);
+      }
+      const file: FileRecord = { id: fileId, name, createdAt: t, updatedAt: t, pageOrder: records.map((r) => r.id), lastPageId: records[0].id };
+      await this.storage.putRecord('files', file);
+      return { file, pages: records };
+    } catch (err) {
+      // without a file record these would be invisible and never purged (a full disk is the usual cause)
+      for (const r of records) {
+        await this.destroyContent(r.id).catch(() => {});
+        await this.storage.deleteRecord('pages', r.id).catch(() => {});
+      }
+      throw err;
     }
-    const file: FileRecord = { id: fileId, name, createdAt: t, updatedAt: t, pageOrder: records.map((r) => r.id), lastPageId: records[0].id };
-    await this.storage.putRecord('files', file);
-    return { file, pages: records };
   }
 
   /** Removes a page and its content. The last page of a file cannot be deleted. Returns the page to show next. */

@@ -15,10 +15,16 @@ export interface ZipEntry { name: string; data: Uint8Array }
 const enc = new TextEncoder();
 const dec = new TextDecoder('utf-8', { fatal: true });
 
+/** Without ZIP64 the counts and offsets are 16 and 32 bit: past these they would wrap silently. */
+const MAX_ENTRIES = 0xfffe;
+const MAX_BYTES = 0xfffffffe;
+
 export function zip(entries: readonly ZipEntry[]): Uint8Array {
+  if (entries.length > MAX_ENTRIES) throw new ZipError('too many files for one archive');
   const names = entries.map((e) => enc.encode(e.name));
   let size = 22;
   entries.forEach((e, i) => { size += 30 + names[i].length + e.data.length + 46 + names[i].length; });
+  if (size > MAX_BYTES) throw new ZipError('the archive would be over 4 GB, which is more than this format can hold');
   const out = new Uint8Array(size);
   const v = new DataView(out.buffer);
   let off = 0;
@@ -69,9 +75,10 @@ export function zip(entries: readonly ZipEntry[]): Uint8Array {
 export class ZipError extends Error {}
 
 /** Reads every entry, rejecting anything this reader does not fully understand: compression, encryption, ZIP64, bad sizes or CRCs. */
-export function unzip(bytes: Uint8Array, limits: { maxEntries?: number; maxEntryBytes?: number } = {}): ZipEntry[] {
+export function unzip(bytes: Uint8Array, limits: { maxEntries?: number; maxEntryBytes?: number; maxTotalBytes?: number } = {}): ZipEntry[] {
   const maxEntries = limits.maxEntries ?? 4096;
   const maxBytes = limits.maxEntryBytes ?? 512 * 1024 * 1024;
+  let budget = limits.maxTotalBytes ?? 1024 * 1024 * 1024; // each entry is copied: bound the sum, not only each one
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
@@ -98,6 +105,7 @@ export function unzip(bytes: Uint8Array, limits: { maxEntries?: number; maxEntry
     if (flags & 1) throw new ZipError('encrypted entries are not supported');
     if (method !== 0) throw new ZipError('compressed entries are not supported');
     if (csize !== usize || usize > maxBytes) throw new ZipError('entry size is invalid');
+    if ((budget -= usize) < 0) throw new ZipError('the archive is too large to open');
     if (p + 46 + nlen > end) throw new ZipError('corrupt central directory');
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nlen));
     if (lho + 30 > cdStart || v.getUint32(lho, true) !== LOCAL) throw new ZipError(`entry ${name}: bad local header`);

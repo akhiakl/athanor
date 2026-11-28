@@ -65,6 +65,20 @@ describe('session recording', () => {
     await session.tick();
     expect(pages.pages.value).toHaveLength(3);
   });
+  it('does not clear what was drawn while the snapshot was being copied, and captures it next round', async () => {
+    const { session, pages, state, docs } = await setup();
+    session.setAutoClear(true);
+    await session.start();
+    const copy = docs.snapshotPage.bind(docs);
+    docs.snapshotPage = async (...args) => { const p = await copy(...args); state.revision++; return p; }; // a stroke lands mid-copy
+    state.revision = 1;
+    await session.tick();
+    expect(state.cleared).toBe(0);
+    docs.snapshotPage = copy;
+    await session.tick();
+    expect(pages.pages.value).toHaveLength(3);
+    expect(state.cleared).toBe(1);
+  });
   it('runs on its interval and stops when asked', async () => {
     const { session, pages, state } = await setup();
     session.setInterval(30);
