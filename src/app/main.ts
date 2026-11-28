@@ -55,7 +55,7 @@ function createBackend(): { client: RenderClient; frame: () => boolean } {
       const fresh = document.createElement('canvas');
       committedCanvas.replaceWith(fresh);
       committedCanvas = fresh;
-      client.dropPending();
+      client.backendLost();
     }
     client.transfer = false; // the local host never detaches buffers, so skip the defensive copy
     const local = new RenderHost((m) => client.onMessage(m), () => request(), { budgetMs: 2, ackImmediately: true });
@@ -270,6 +270,7 @@ window.addEventListener('keydown', (ev) => {
   if (isTextEntry(ev.target as HTMLElement | null)) return;
   const mod = mac ? ev.metaKey : ev.ctrlKey;
   const a = matchShortcut(ev.code, { mod, shift: ev.shiftKey, alt: ev.altKey });
+  if (hud.exportOpen.value && a?.t !== 'export') return; // the modal dialog keeps its keys: nothing may edit the drawing behind it
   if (a) {
     // Tab and Space keep their native meaning (focus traversal, button activation) inside the HUD
     if (a.t === 'export' || a.t === 'copy') {

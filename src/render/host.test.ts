@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Engine } from '../engine/engine';
 import { shapes } from '../modules/create/shapes';
 import { stroke } from '../test/helpers';
 import { ActiveRenderer } from './active';
-import { RenderClient } from './client';
+import { EXPORT_TIMEOUT_MS, RenderClient } from './client';
 import type { Ctx2D } from './draw';
 import { RenderHost, type HostCanvas, type HostCtx } from './host';
 import type { Shape } from './batch';
@@ -277,6 +277,20 @@ describe('export over the protocol', () => {
     expect(await svg.text()).toContain('<path ');
     const png = await client.export('png', { scale: 2 });
     expect(png.type).toBe('image/png');
+  });
+  it('rejects pending exports when the backend is lost, and after a timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new RenderClient(() => {}, false, () => {}); // a transport that never answers
+      const lost = client.export('svg');
+      client.backendLost();
+      await expect(lost).rejects.toThrow('restarted');
+      const slow = expect(client.export('svg')).rejects.toThrow('too long');
+      await vi.advanceTimersByTimeAsync(EXPORT_TIMEOUT_MS);
+      await slow;
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('rejects when the host cannot export', async () => {
     const r = rig({ worker: true });

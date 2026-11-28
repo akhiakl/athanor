@@ -7,6 +7,7 @@ import { packBatch, unpackBatch, type Shape } from './batch';
 import type { FromWorker, ToWorker } from './protocol';
 
 const HOVER_MAX = 64;
+export const EXPORT_TIMEOUT_MS = 60_000;
 
 export class RenderClient implements CommitSink {
   private nextBatch = 1;
@@ -114,7 +115,14 @@ export class RenderClient implements CommitSink {
   export(format: 'png' | 'svg', { scale = 1, transparent = false } = {}): Promise<Blob> {
     const id = this.nextExport++;
     return new Promise((resolve, reject) => {
-      this.exports.set(id, { resolve, reject });
+      // a worker that dies or never answers must not leave the caller (the dialog's busy state) waiting for ever
+      const timer = setTimeout(() => {
+        if (this.exports.delete(id)) reject(new Error('The export took too long. Try again.'));
+      }, EXPORT_TIMEOUT_MS);
+      this.exports.set(id, {
+        resolve: (b) => { clearTimeout(timer); resolve(b); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
       this.send({ type: 'export', id, format, scale, transparent });
     });
   }
@@ -138,6 +146,13 @@ export class RenderClient implements CommitSink {
   }
 
   /** Forgets batches that were handed off but not acked, and tells the active layer to erase them. Late acks are ignored. */
+  /** The render side was replaced: what was in flight there will never be answered. */
+  backendLost(): void {
+    this.dropPending();
+    for (const p of this.exports.values()) p.reject(new Error('The renderer restarted. Try again.'));
+    this.exports.clear();
+  }
+
   dropPending(): void {
     this.inflight.clear();
     this.pending = [];

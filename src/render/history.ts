@@ -1,7 +1,8 @@
 // Undo / redo over the CommittedStore, spec 8.5. Operations are recorded by the store's journal; shapes are never freed while
 // history refers to them (removal is a tombstone), so undo of add/remove/clear is O(ids) plus dirty-tile replay.
 // shortcut: no history arena byte budget (only the step cap), no Flip/Background ops (those features do not exist yet),
-// and tombstoned shapes are not physically compacted. Add the arena cap and compaction with the 50k-shape ceiling work (2.7).
+// and tombstoned shapes are not physically compacted, even once their step has been dropped: a long session keeps growing in memory and
+// replay/export still walk the dead entries. Add the arena cap and compaction (stable ids) with the 50k-shape ceiling work (2.7).
 import type { Shape } from './batch';
 import type { CommittedStore, StoreJournal } from './committed';
 
