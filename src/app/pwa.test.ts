@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createPwa, needsIosHint, type SwContainerLike, type SwRegistrationLike } from './pwa';
 
 class FakeWorker extends EventTarget {
@@ -90,7 +90,7 @@ describe('applying an update', () => {
     expect(waiting.sent).toEqual([{ type: 'SKIP_WAITING' }]);
     sw.dispatchEvent(new Event('controllerchange'));
     sw.dispatchEvent(new Event('controllerchange'));
-    expect(win.reloads).toBe(1);
+    await vi.waitFor(() => expect(win.reloads).toBe(1));
   });
   it('does nothing while it is not safe (a stroke is active or a write is pending)', async () => {
     const { pwa, waiting, win } = await waitingSetup();
@@ -104,10 +104,26 @@ describe('applying an update', () => {
     await pwa.register();
     expect(await pwa.applyUpdate()).toBe(false);
   });
-  it('a reload caused by the very first activation is not triggered unless a worker takes over', async () => {
-    const { win, pwa } = setup();
+  it('the first worker claiming the page does not reload it', async () => {
+    const { win, pwa, sw } = setup();
     await pwa.register();
+    sw.dispatchEvent(new Event('controllerchange'));
+    await Promise.resolve();
     expect(win.reloads).toBe(0);
+    sw.dispatchEvent(new Event('controllerchange')); // a later takeover is an update
+    await vi.waitFor(() => expect(win.reloads).toBe(1));
+  });
+  it('an update applied by another tab waits until this one is safe', async () => {
+    const { pwa, sw, win } = await waitingSetup();
+    let safe = false;
+    pwa.setSafety(() => safe);
+    pwa.updateReady.value = false;
+    sw.dispatchEvent(new Event('controllerchange'));
+    await vi.waitFor(() => expect(pwa.updateReady.value).toBe(true));
+    expect(win.reloads).toBe(0);
+    safe = true;
+    expect(await pwa.applyUpdate()).toBe(true);
+    expect(win.reloads).toBe(1);
   });
 });
 

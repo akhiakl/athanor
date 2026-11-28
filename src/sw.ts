@@ -1,11 +1,13 @@
-// The service worker (spec 8.7). Built as /sw.js by vite.config.ts, which fills in the two placeholders below.
+// The service worker (spec 8.7). Built as /sw.js by vite.sw.config.ts, which defines the two constants below.
 /// <reference lib="webworker" />
 import { activate, asset, install, openStorage, route, share, shell, type CachesLike } from './sw/core';
 
 declare const self: ServiceWorkerGlobalScope;
 
-const PRECACHE: string[] = JSON.parse(atob('__PRECACHE__'));
-const VERSION = '__VERSION__';
+declare const __PRECACHE__: string[];
+declare const __VERSION__: string;
+const PRECACHE = __PRECACHE__;
+const VERSION = __VERSION__;
 const precached = new Set(PRECACHE);
 const caches_ = self.caches as unknown as CachesLike;
 const deps = { caches: caches_, version: VERSION, fetchFn: (r: Request) => fetch(r) };

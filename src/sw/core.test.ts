@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MemoryStorage } from '../doc/storage';
 import { PREFIX, activate, asset, cacheName, install, route, share, shell, type CacheLike, type CachesLike } from './core';
 
@@ -11,7 +11,8 @@ function fakeCaches() {
       if (!store.has(name)) store.set(name, new Map());
       const m = store.get(name)!;
       const cache: CacheLike = {
-        async addAll(urls) {
+        async addAll(requests) {
+          const urls = requests.map((r) => (typeof r === 'string' ? r : new URL(r.url).pathname));
           for (const u of urls) if (u === caches.failOn) throw new TypeError(`failed to fetch ${u}`);
           const tmp = urls.map((u) => [u, new Response(`body of ${u}`)] as const);
           for (const [u, r] of tmp) m.set(u, r); // only after every fetch succeeded
@@ -28,6 +29,7 @@ function fakeCaches() {
 }
 
 const ORIGIN = 'https://athanor.test';
+const same = (url: string): string => url;
 const pre = new Set(['/', '/assets/app-1.js', '/assets/worker-1.js', '/manifest.webmanifest']);
 const req = (path: string, init: RequestInit = {}) => new Request(ORIGIN + path, init); // navigate mode can only be set by the browser; shell() does not look at it
 
@@ -55,19 +57,31 @@ describe('routing', () => {
 describe('install and activate', () => {
   it('caches the whole precache list under the version', async () => {
     const c = fakeCaches();
-    await install(c, 'v1', [...pre]);
+    await install(c, 'v1', [...pre], same);
     expect([...c.store.get(cacheName('v1'))!.keys()].sort()).toEqual([...pre].sort());
+  });
+  it('asks past the HTTP cache by default', async () => {
+    const asked: Request[] = [];
+    const Real = globalThis.Request;
+    const c: CachesLike = { open: async () => ({ addAll: async (r) => void asked.push(...(r as Request[])), match: async () => undefined, put: async () => {} }), keys: async () => [], delete: async () => true };
+    vi.stubGlobal('Request', class extends Real { constructor(u: string, init?: RequestInit) { super(new URL(u, ORIGIN), init); } });
+    try {
+      await install(c, 'v1', ['/', '/assets/app-1.js']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(asked.map((r) => r.cache)).toEqual(['reload', 'reload']);
   });
   it('is all or nothing: one missing file fails the install and caches none of it', async () => {
     const c = fakeCaches();
     c.failOn = '/assets/worker-1.js';
-    await expect(install(c, 'v1', [...pre])).rejects.toThrow('failed to fetch');
+    await expect(install(c, 'v1', [...pre], same)).rejects.toThrow('failed to fetch');
     expect(c.store.get(cacheName('v1'))?.size ?? 0).toBe(0);
   });
   it('activation deletes other versions of our caches and nothing else', async () => {
     const c = fakeCaches();
-    await install(c, 'old', ['/']);
-    await install(c, 'new', ['/']);
+    await install(c, 'old', ['/'], same);
+    await install(c, 'new', ['/'], same);
     await c.open('someone-elses-cache');
     expect(await activate(c, 'new')).toEqual([cacheName('old')]);
     expect(await c.keys()).toEqual([cacheName('new'), 'someone-elses-cache']);
@@ -81,13 +95,13 @@ describe('serving', () => {
 
   it('the shell comes from the cache with no network at all', async () => {
     const c = fakeCaches();
-    await install(c, 'v1', [...pre]);
+    await install(c, 'v1', [...pre], same);
     const res = await shell(req('/f/01ABC'), { caches: c, version: 'v1', fetchFn: offline });
     expect(await res.text()).toBe('body of /'); // index.html, whatever the URL
   });
   it('an asset comes from the cache, ignoring query strings, with no network', async () => {
     const c = fakeCaches();
-    await install(c, 'v1', [...pre]);
+    await install(c, 'v1', [...pre], same);
     const res = await asset(req('/assets/app-1.js?v=2'), { caches: c, version: 'v1', fetchFn: offline });
     expect(await res.text()).toBe('body of /assets/app-1.js');
   });
@@ -99,8 +113,8 @@ describe('serving', () => {
   });
   it('a waiting new version does not change what the current one serves', async () => {
     const c = fakeCaches();
-    await install(c, 'v1', ['/']);
-    await install(c, 'v2', ['/']);
+    await install(c, 'v1', ['/'], same);
+    await install(c, 'v2', ['/'], same);
     c.store.get(cacheName('v2'))!.set('/', new Response('v2 shell'));
     expect(await (await shell(req('/'), { caches: c, version: 'v1', fetchFn: offline })).text()).toBe('body of /');
   });

@@ -34,6 +34,20 @@ export function createPwa(
   let deferred: InstallPrompt | null = null;
   let lastCheck = -Infinity;
   let reloading = false;
+  let takenOver = false; // a new version already controls this page, which still runs the old code
+  let safeToReload: () => boolean | Promise<boolean> = () => true;
+
+  const reloadWhenSafe = async (safe = safeToReload): Promise<boolean> => {
+    if (reloading) return true;
+    if (!(await safe())) {
+      updateReady.value = true; // the button stays: the person finishes, then presses it
+      return false;
+    }
+    if (reloading) return true; // another event got here while the check was running
+    reloading = true; // reload once so the page and its caches agree
+    win.location.reload();
+    return true;
+  };
 
   const track = (sw: ServiceWorker | null): void => {
     if (!sw) return;
@@ -59,10 +73,16 @@ export function createPwa(
   return {
     updateReady, offlineReady, canInstall, installed,
 
+    /** The editor's check that no stroke is active and every write is on disk; asked before any reload. */
+    setSafety(check: () => boolean | Promise<boolean>): void {
+      safeToReload = check;
+    },
+
     /** Registers /sw.js. Resolves false where service workers are unsupported or registration failed (the app still works online). */
     async register(): Promise<boolean> {
       const sw = nav.serviceWorker;
       if (!sw) return false;
+      let controlled = !!sw.controller; // read before registering: the first worker claiming this page is not an update
       try {
         registration = await sw.register('/sw.js', { scope: '/' });
       } catch {
@@ -72,9 +92,12 @@ export function createPwa(
       track(registration.installing);
       if (registration.waiting && sw.controller) updateReady.value = true;
       sw.addEventListener('controllerchange', () => {
-        if (reloading) return;
-        reloading = true; // a new version took over: reload once so the page and its caches agree
-        win.location.reload();
+        if (!controlled) {
+          controlled = true;
+          return;
+        }
+        takenOver = true; // this tab or another one applied an update: this page still has to be safe to reload
+        void reloadWhenSafe();
       });
       return true;
     },
@@ -92,7 +115,8 @@ export function createPwa(
      * Activates the waiting version, which reloads the page. `safe` is asked first: the editor passes a check that no stroke is active
      * and every write is on disk. Resolves true when the update was started.
      */
-    async applyUpdate(safe: () => boolean | Promise<boolean> = () => true): Promise<boolean> {
+    async applyUpdate(safe: () => boolean | Promise<boolean> = safeToReload): Promise<boolean> {
+      if (takenOver) return reloadWhenSafe(safe);
       const waiting = registration?.waiting;
       if (!waiting) return false;
       if (!(await safe())) return false;

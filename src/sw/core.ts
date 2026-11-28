@@ -7,7 +7,7 @@ export const PREFIX = 'athanor-';
 export const cacheName = (version: string): string => `${PREFIX}${version}`;
 
 export interface CacheLike {
-  addAll(urls: string[]): Promise<void>;
+  addAll(requests: (string | Request)[]): Promise<void>;
   match(req: string | Request): Promise<Response | undefined>;
   put(req: string | Request, res: Response): Promise<void>;
 }
@@ -18,9 +18,13 @@ export interface CachesLike {
 }
 
 /** Installs the full app into this version's cache. All or nothing: addAll fails if any file does, so a half-cached app never activates. */
-export async function install(caches: CachesLike, version: string, precache: readonly string[]): Promise<void> {
+export async function install(
+  caches: CachesLike, version: string, precache: readonly string[],
+  // past the HTTP cache: a stale copy there must not be stored under the new version
+  toRequest: (url: string) => string | Request = (url) => new Request(url, { cache: 'reload' }),
+): Promise<void> {
   const cache = await caches.open(cacheName(version));
-  await cache.addAll([...precache]);
+  await cache.addAll(precache.map(toRequest));
 }
 
 /** Drops caches of other versions. Returns what it deleted. */

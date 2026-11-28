@@ -186,6 +186,8 @@ pages.boot(route.name === 'editor' ? { fileId: route.fileId, pageId: route.pageI
   hud.announce(`Saving is unavailable (${err instanceof Error ? err.message : 'storage error'}). You can draw, but it will not be kept.`);
 });
 const flushNow = (): void => void client.flushPage().catch(() => {});
+pwa.setSafety(updateIsSafe); // also asked when another tab applies an update
+
 /** An update reloads the page, so it waits for the stroke to end and every write to reach the disk (8.7). */
 async function updateIsSafe(): Promise<boolean> {
   if (down) return false;
