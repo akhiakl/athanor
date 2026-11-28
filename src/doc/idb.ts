@@ -15,7 +15,7 @@ const done = (tx: IDBTransaction): Promise<void> => new Promise((res, rej) => {
   tx.onabort = () => rej(tx.error ?? new DOMException('aborted', 'AbortError'));
 });
 
-export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
+export function openDb(factory: IDBFactory = indexedDB, onClosed: () => void = () => {}): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const req = factory.open(DB, VERSION);
     req.onupgradeneeded = () => {
@@ -25,7 +25,13 @@ export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
       pages.createIndex('fileId', 'fileId');
       db.createObjectStore('blobs');
     };
-    req.onsuccess = () => res(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // another tab upgrading or resetting the database must not be blocked by this one; the owner reopens on its next use
+      db.onversionchange = () => { db.close(); onClosed(); };
+      db.onclose = onClosed; // the browser closed it (storage cleared, disk trouble)
+      res(db);
+    };
     req.onerror = () => rej(req.error);
     req.onblocked = () => rej(new Error('database upgrade blocked by another tab'));
   });
@@ -74,7 +80,13 @@ export class IdbStorage implements Storage {
 /** Storage that opens the database on first use, so the page can be built synchronously and boot decides what to do if it fails. */
 export function lazyIdbStorage(factory: IDBFactory = indexedDB): Storage {
   let opened: Promise<IdbStorage> | null = null;
-  const db = (): Promise<IdbStorage> => (opened ??= openDb(factory).then((d) => new IdbStorage(d)));
+  const db = (): Promise<IdbStorage> => {
+    if (opened) return opened;
+    // a closed or failed connection is forgotten, so the next call (an autosave retry) opens a fresh one
+    const next: Promise<IdbStorage> = openDb(factory, () => { if (opened === next) opened = null; }).then((d) => new IdbStorage(d));
+    next.catch(() => { if (opened === next) opened = null; });
+    return (opened = next);
+  };
   return {
     getRecord: (s, id) => db().then((d) => d.getRecord(s, id)),
     putRecord: (s, v) => db().then((d) => d.putRecord(s, v)),
