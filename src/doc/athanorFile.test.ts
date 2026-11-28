@@ -178,6 +178,10 @@ describe('backup and restore (8.6.3)', async () => {
     await expect(restoreBackup(fresh, new TextEncoder().encode('hello, not a zip file at all'))).rejects.toThrow(/not a backup/);
     await expect(restoreBackup(fresh, zip([{ name: 'readme.txt', data: new Uint8Array(1) }]))).rejects.toThrow(/no Athanor files/);
   });
+  it('importing a backup ZIP says where to restore it', async () => {
+    const { d } = await populated();
+    await expect(importAthanor(make(), (await backupAll(d)).bytes)).rejects.toThrow(/Restore it from Settings/);
+  });
   it('a file exported without an id imports as a new file', async () => {
     const d = make();
     const { file } = await d.createFile('Old', 100, 100);

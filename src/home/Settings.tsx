@@ -215,7 +215,7 @@ export function Settings({ docs }: { docs: Docs }) {
         </div>
         <div class="row">
           <div><div class="label">Reset the app</div><div class="hint">Deletes every file, page and setting stored in this browser. Back up first.</div></div>
-          <button type="button" class="danger" disabled={busy} onClick={() => { if (confirm('Delete everything Athanor has stored in this browser? This cannot be undone.')) void run(async () => { await resetApp(); location.assign(href.home()); }); }}>Reset…</button>
+          <button type="button" class="danger" disabled={busy} onClick={() => { if (confirm('Delete everything Athanor has stored in this browser? This cannot be undone.')) void run(async () => { await resetApp(() => setNote('Close the other Athanor tabs: the reset is waiting for them.')); location.assign(href.home()); }); }}>Reset…</button>
         </div>
       </section>
 
@@ -229,12 +229,13 @@ export function Settings({ docs }: { docs: Docs }) {
 }
 
 /** Deletes the database and every `athanor.` key. Open connections close themselves when asked (see openDb). */
-async function resetApp(): Promise<void> {
+async function resetApp(onBlocked: () => void): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase('athanor');
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error('Another Athanor tab is open. Close it and try again.'));
+    // a blocked delete stays queued and cannot be cancelled: say so and wait, so settings are cleared when it really happens
+    req.onblocked = onBlocked;
   });
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith('athanor.')) localStorage.removeItem(k);

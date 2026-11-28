@@ -81,6 +81,7 @@ function readAthanor(bytes: Uint8Array): { manifest: Manifest; pages: ImportPage
   }
   const byName = new Map(entries.map((e) => [e.name, e.data]));
   const raw = byName.get('manifest.json');
+  if (!raw && entries.some((e) => e.name.toLowerCase().endsWith('.athanor'))) throw new ImportError('This is a backup ZIP. Restore it from Settings, under Storage.');
   if (!raw) throw new ImportError('This is not an Athanor file: it has no manifest.');
   let text: string;
   try {
